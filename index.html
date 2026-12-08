@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KND · RAR · Modelo narrativo</title>
+<title>KND · RAR Intragen</title>
 <style>
 :root{
   --verde:#14283B; --verde2:#0E6EAF; --vivo:#6CC7EF; --claro:#EAF5FB; --ink:#1d2a22; --ink2:#5b6b62; --muted:#8a978f;
@@ -272,7 +272,7 @@ body.apresentando main{padding-bottom:60px}
   <aside>
     <div id="status"><p class="hint">Nenhum arquivo carregado.</p></div>
     <h5>Cliente</h5>
-    <div class="cfg"><label>Nome<input id="cfg-cliente" type="text" placeholder="Nome do cliente" style="width:150px;text-align:left"></label>
+    <div class="cfg"><label>Cliente<input id="cfg-cliente" type="text" value="Intragen" readonly style="width:150px;text-align:left;background:#EEF2F5;cursor:default" title="Versão exclusiva da Intragen"></label>
     <label>Logomarca<span><label class="bt mini">Escolher<input class="in-logo" type="file" accept=".png,.jpg,.jpeg,.svg,.webp" multiple hidden></label> <button class="bt mini" id="logo-limpar">Tirar</button></span></label>
     <div id="logo-prev" class="logo-prev"></div></div>
     <h5>Agente Intragen</h5>
@@ -1266,7 +1266,10 @@ const KND = (() => {
     const years = histYears.concat([anoCorrente]);
     const ent = cur.n1.ENT ? cur.n1.ENT.v : zeros(12);
     let ref = 11; while (ref > 0 && Math.abs(ent[ref]) < 0.5) ref--;
-    const model = { years, cur: anoCorrente, ref, n1: {}, kids: {}, avisos: cur.avisos.map(a => `${a}: o subtotal da planilha não fecha com as contas; criei a linha \"Diferença da planilha\".`), novas: [] };
+    // mês em andamento não fecha: se o DFC do ano corrente já tem lançamentos no mês de hoje, a RAR fica no mês anterior
+    const hoje = new Date(), emAndamento = anoCorrente === hoje.getFullYear() && ref >= hoje.getMonth() && hoje.getMonth() > 0;
+    const refLido = ref; if (emAndamento) ref = hoje.getMonth() - 1;
+    const model = { years, cur: anoCorrente, ref, n1: {}, kids: {}, avisos: (emAndamento ? [`O DFC já tem lançamentos até ${['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'][refLido]}, mas esse mês ainda está em andamento: a RAR fecha em ${['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'][ref]}.`] : []).concat(cur.avisos.map(a => `${a}: o subtotal da planilha não fecha com as contas; criei a linha \"Diferença da planilha\".`)), novas: [] };
     const keys = ['ENT', 'VAR', 'MC', 'FIX', 'ROA', 'FIN', 'ROD', 'PE', 'PS', 'RET'];
     keys.forEach(k => { model.n1[k] = { key: k, name: N1NOME[k], y: {} }; years.forEach(y => model.n1[k].y[y] = zeros(12)); });
     for (const k of keys) {
@@ -2031,8 +2034,8 @@ if (typeof module !== 'undefined') module.exports = NarrDados;
   const lsGet = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { } };
   const ST = {
-    M: null, E: {}, M0: null, E0: null, oprMan: {}, oprTpl: null, arqAnt: '', copilot: {}, edit: {}, abas: {}, contexto: '', imprimir: false,
-    logos: { knd: (window.KND_ASSETS || {}).kndEscuro || '', kndBranco: (window.KND_ASSETS || {}).kndBranco || '', capa: (window.KND_ASSETS || {}).capa || '', cliente: [] },
+    nomeCliente: 'Intragen', M: null, E: {}, M0: null, E0: null, oprMan: {}, oprTpl: null, arqAnt: '', copilot: {}, edit: {}, abas: {}, contexto: '', imprimir: false,
+    logos: { knd: (window.KND_ASSETS || {}).kndEscuro || '', kndBranco: (window.KND_ASSETS || {}).kndBranco || '', capa: (window.KND_ASSETS || {}).capa || '', cliente: (window.KND_ASSETS || {}).intragenLogo ? [{ nome: 'Intragen', src: window.KND_ASSETS.intragenLogo }] : [] },
   };
   const C = { navy: '#14283B', azul: '#0E6EAF', claro: '#6CC7EF', cinza: '#C5CFD8', pos: '#0A8A8F', neg: '#B5473A', ambar: '#D9A520' };
   const COR_ANOS6 = ['#D6DDE3', '#BCC8D2', '#9FB0BF', '#7FA6C4', '#6CC7EF', '#0E6EAF'];
@@ -3081,7 +3084,7 @@ DADOS:
     ST.oprTpl = ST.E.opr ? planilhas.find(f => ST.E.fontes.opr.startsWith(f.name + ' ›')) : null;
     if (!m.cliente) { const o = ST.E.opr; m.cliente = (o && o.empresa) || (dfcs.concat(planilhas).map(f => / - ([^.]+)\.xls/i.exec(f.name)).find(Boolean) || [])[1] || ''; }
     if (ST.nomeCliente) m.cliente = ST.nomeCliente; else ST.nomeCliente = m.cliente;
-    $('#cfg-cliente').value = m.cliente || '';
+    $('#cfg-cliente').value = 'Intragen';
     const e = ST.E, linha = (ok, nome, det) => `<div class="st ${ok ? 'ok' : 'no'}"><b>${ok ? '✓' : '–'} ${esc(nome)}</b><small>${esc(det)}</small></div>`;
     $('#status').innerHTML = `<div class="st-h">O que foi lido <small>${planilhas.length} arquivo(s) · ${Math.round(performance.now() - t0)} ms</small></div>` +
       linha(!!m.caixa, 'DFC (caixa)', m.caixa ? `${fonte.caixa.arquivo} › ${fonte.caixa.aba} · até ${MESES[m.ref].toLowerCase()}` : 'não encontrado') +
