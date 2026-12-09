@@ -265,7 +265,7 @@ body.apresentando main{padding-bottom:60px}
   <button class="bt ia so-pronto" id="btn-copilot">✦ Gerar leitura (agente Intragen)</button>
   <button class="bt pri so-pronto" id="btn-apresentar">▶ Apresentar</button>
   <button class="bt so-pronto" id="btn-pdf">Baixar PDF (todas as abas)</button>
-  <button class="bt so-pronto" id="btn-ppt">Baixar PowerPoint</button>
+  <button class="bt so-pronto" id="btn-ppt">PowerPoint RAR</button><button class="bt so-pronto" id="btn-ppt-ed" title="Textos, números e tabelas editáveis no PowerPoint; gráficos e fundos como imagem">PowerPoint editável</button>
   <button class="bt so-pronto" id="btn-opr">Baixar OPR (.xlsx)</button>
 </div>
 <div class="wrap">
@@ -2338,7 +2338,54 @@ if (typeof module !== 'undefined') module.exports = NarrDados;
     const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
     return { bytes: new Uint8Array(await blob.arrayBuffer()), w, h };
   }
-  async function baixarPPT() {
+  // ---- PowerPoint editável: cada bloco de texto (fora dos gráficos) vira caixa de texto do PowerPoint, na mesma posição;
+  //      o resto do slide (fundos, molduras, tabelas, gráficos) vai como imagem por baixo
+  const BLOCOS = new Set(['DIV', 'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'UL', 'OL', 'TABLE', 'TBODY', 'THEAD', 'TFOOT', 'TR', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER', 'ASIDE', 'FIGURE', 'BLOCKQUOTE']);
+  function coletarTextos(sl) {
+    const base = sl.getBoundingClientRect(), out = [];
+    const hex = c => { const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/.exec(c || ''); if (!m || (m[4] != null && +m[4] < 0.05)) return null; return [m[1], m[2], m[3]].map(v => (+v).toString(16).padStart(2, '0')).join('').toUpperCase(); };
+    const visivel = el => { const s = getComputedStyle(el); return s.display !== 'none' && s.visibility !== 'hidden' && +s.opacity > 0.02; };
+    const ehBloco = el => BLOCOS.has(el.tagName) || /^(TD|TH)$/.test(el.tagName) || ['block', 'flex', 'grid', 'table', 'list-item', 'table-cell', 'table-row'].includes(getComputedStyle(el).display);
+    const folha = el => ![...el.children].some(c => c.tagName !== 'BR' && ehBloco(c) && (c.textContent || '').trim());
+    const andar = el => {
+      if (!(el instanceof HTMLElement) || el.closest('svg') || !visivel(el)) return;
+      if (/^(SCRIPT|STYLE|IMG|SVG|CANVAS|INPUT|TEXTAREA|SELECT|BUTTON)$/i.test(el.tagName)) return;
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!txt) return;
+      if (ehBloco(el) && folha(el) && !el.querySelector('svg,img,canvas')) {
+        // retângulo só dos textos (sem bolinhas de legenda, ícones etc.)
+        const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let L = 1e9, T = 1e9, Rr = -1e9, B = -1e9, nd;
+        while ((nd = tw.nextNode())) { if (!nd.nodeValue.trim()) continue; const rg = document.createRange(); rg.selectNodeContents(nd); [...rg.getClientRects()].forEach(q => { if (q.width < 0.5) return; L = Math.min(L, q.left); T = Math.min(T, q.top); Rr = Math.max(Rr, q.right); B = Math.max(B, q.bottom); }); }
+        if (Rr <= L || B <= T) return;
+        const r = { left: L, top: T, width: Rr - L, height: B - T };
+        // texto cortado com reticências na tela: corta igual no PowerPoint
+        const sCorte = getComputedStyle(el), cortado = sCorte.textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth + 1;
+        if (cortado) { const er = el.getBoundingClientRect(), dir = er.right - (parseFloat(sCorte.paddingRight) || 0); if (r.left + r.width > dir) r.width = Math.max(1, dir - r.left); }
+        const s = getComputedStyle(el), runs = [];
+        const juntar = (n, st) => {
+          if (n.nodeType === 3) { let v = n.nodeValue.replace(/\s+/g, ' '); if (!v) return; if (st.textTransform === 'uppercase') v = v.toUpperCase(); runs.push({ t: v, px: parseFloat(st.fontSize), b: +st.fontWeight >= 600 || st.fontWeight === 'bold', i: st.fontStyle === 'italic', cor: hex(st.color) || hex(s.color) || '000000', fonte: (st.fontFamily.split(',')[0] || '').replace(/["']/g, '').trim() }); return; }
+          if (n.nodeType !== 1 || !visivel(n)) return;
+          if (n.tagName === 'BR') { runs.push({ br: true }); return; }
+          const s2 = getComputedStyle(n); n.childNodes.forEach(c => juntar(c, s2));
+        };
+        el.childNodes.forEach(c => juntar(c, s));
+        while (runs.length && !runs[0].br && !runs[0].t.trim()) runs.shift();
+        if (runs.length && !runs[0].br) runs[0].t = runs[0].t.replace(/^\s+/, '');
+        const ult = runs.filter(x => !x.br).pop(); if (ult) ult.t = ult.t.replace(/\s+$/, '');
+        if (cortado) { const tot = runs.reduce((a, x) => a + (x.t || '').length, 0), cabe = Math.max(1, Math.floor(tot * el.clientWidth / el.scrollWidth) - 1); let rest = cabe; runs.forEach(x => { if (x.br) return; if (rest <= 0) { x.t = ''; return; } if (x.t.length > rest) { x.t = x.t.slice(0, rest).replace(/\s+$/, '') + '…'; rest = 0; } else rest -= x.t.length; }); }
+        if (!runs.some(x => !x.br && x.t)) return;
+        const lh = parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.25, linhas = Math.round(r.height / lh);
+        const al = /center/.test(s.textAlign) ? 'ctr' : /right|end/.test(s.textAlign) ? 'r' : /justify/.test(s.textAlign) ? 'just' : 'l';
+        out.push({ x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height, al, uma: linhas <= 1, runs });
+        el.setAttribute('data-ptx', '1');
+        return;
+      }
+      [...el.children].forEach(andar);
+    };
+    [...sl.children].forEach(andar);
+    return out;
+  }
+  async function baixarPPT(editavel) {
     if (!ST.M) return alert('Carregue os arquivos primeiro.');
     const t = $('#toast'), aviso = msg => { t.textContent = msg; t.classList.add('on'); };
     const estava = document.body.classList.contains('apresentando'); if (estava) apresentar(false);
@@ -2347,7 +2394,14 @@ if (typeof module !== 'undefined') module.exports = NarrDados;
       .replace(/@media print\s*\{[\s\S]*?\}\s*\}/g, '').replace(/animation[^;}]*;?/g, '');
     const ss = slides(), imgs = [];
     try {
-      for (let i = 0; i < ss.length; i++) { aviso(`Gerando o PowerPoint… slide ${i + 1} de ${ss.length}`); imgs.push(await slidePNG(ss[i], css)); }
+      for (let i = 0; i < ss.length; i++) {
+        aviso(`Gerando o PowerPoint${editavel ? ' editável' : ''}… slide ${i + 1} de ${ss.length}`);
+        if (!editavel) { imgs.push(await slidePNG(ss[i], css)); continue; }
+        const txs = coletarTextos(ss[i]);
+        const im = await slidePNG(ss[i], css + '\n[data-ptx],[data-ptx] *{-webkit-text-fill-color:transparent!important;text-shadow:none!important}');
+        ss[i].querySelectorAll('[data-ptx]').forEach(x => x.removeAttribute('data-ptx'));
+        im.txs = txs; imgs.push(im);
+      }
     } catch (err) { ST.imprimir = false; rerenderKeep(); t.classList.remove('on'); return alert(/insecure|security|tainted/i.test(String(err && (err.name + err.message))) || /^((?!chrome|android).)*safari/i.test(navigator.userAgent) ? 'O Safari não permite gerar o PowerPoint por aqui. Abra esta mesma página no Google Chrome (ou Edge) e clique de novo em Baixar PowerPoint. O PDF e o Excel funcionam normalmente no Safari.' : err.message); }
     ST.imprimir = false; rerenderKeep();
     const CX = 12192000, CY = 6858000, enc = new TextEncoder(), X = s2 => enc.encode('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + s2);
@@ -2367,15 +2421,23 @@ if (typeof module !== 'undefined') module.exports = NarrDados;
     const cor = (n, h) => `<a:${n}><a:srgbClr val="${h}"/></a:${n}>`;
     const fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>', ln = w2 => `<a:ln w="${w2}"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>`;
     files.push(['ppt/theme/theme1.xml', X(`<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="KND"><a:themeElements><a:clrScheme name="KND"><a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1><a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1>${cor('dk2', '14283B')}${cor('lt2', 'EAF5FB')}${cor('accent1', '0E6EAF')}${cor('accent2', '6CC7EF')}${cor('accent3', '0A8A8F')}${cor('accent4', 'B5473A')}${cor('accent5', 'C5CFD8')}${cor('accent6', 'D9A520')}${cor('hlink', '0E6EAF')}${cor('folHlink', '14283B')}</a:clrScheme><a:fontScheme name="KND"><a:majorFont><a:latin typeface="Segoe UI"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Segoe UI"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="KND"><a:fillStyleLst>${fill}${fill}${fill}</a:fillStyleLst><a:lnStyleLst>${ln(6350)}${ln(12700)}${ln(19050)}</a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst>${fill}${fill}${fill}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`)]);
+    const xe = s2 => String(s2).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const caixas = (im, k, ox, oy) => (im.txs || []).map((b, n) => {
+      const E = v => Math.round(v * k), folga = b.uma ? 6 : 4 + b.w * 0.08, pt = px => Math.max(1, Math.round(px * 72 / (im.w / 13.333) * 100));
+      const bx = b.al === 'r' ? b.x - folga : b.al === 'ctr' ? b.x - folga / 2 : b.x, bw = b.w + folga;
+      const pars = [[]]; b.runs.forEach(r => r.br ? pars.push([]) : pars[pars.length - 1].push(r));
+      const p = pars.map(rs => `<a:p><a:pPr algn="${b.al}"/>${rs.filter(r => r.t).map(r => `<a:r><a:rPr lang="pt-BR" sz="${pt(r.px)}" b="${r.b ? 1 : 0}" i="${r.i ? 1 : 0}" dirty="0"><a:solidFill><a:srgbClr val="${r.cor}"/></a:solidFill><a:latin typeface="${xe(r.fonte || 'Aptos')}"/><a:cs typeface="${xe(r.fonte || 'Aptos')}"/></a:rPr><a:t>${xe(r.t)}</a:t></a:r>`).join('')}<a:endParaRPr lang="pt-BR" sz="${pt((rs[0] || b.runs.find(r => !r.br) || { px: 12 }).px)}"/></a:p>`).join('');
+      return `<p:sp><p:nvSpPr><p:cNvPr id="${n + 10}" name="Texto ${n + 1}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${ox + E(bx)}" y="${oy + E(b.y)}"/><a:ext cx="${Math.max(E(bw), 1)}" cy="${Math.max(E(b.h), 1)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="${b.uma ? 'none' : 'square'}" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t"><a:noAutofit/></a:bodyPr><a:lstStyle/>${p}</p:txBody></p:sp>`;
+    }).join('');
     imgs.forEach((im, i) => {
       // cabe inteiro no 16:9, centralizado (slides mais altos ficam com margem branca dos lados)
       const k = Math.min(CX / im.w, CY / im.h), cw = Math.round(im.w * k), ch = Math.round(im.h * k), x = Math.round((CX - cw) / 2), y = Math.round((CY - ch) / 2);
-      files.push([`ppt/slides/slide${i + 1}.xml`, X(`<p:sld ${nsP}>${spTree(`<p:pic><p:nvPicPr><p:cNvPr id="2" name="Slide ${i + 1}" descr="${esc(ss[i] ? ss[i].dataset.titulo || '' : '')}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cw}" cy="${ch}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`)}<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`)]);
+      files.push([`ppt/slides/slide${i + 1}.xml`, X(`<p:sld ${nsP}>${spTree(`<p:pic><p:nvPicPr><p:cNvPr id="2" name="Slide ${i + 1}" descr="${esc(ss[i] ? ss[i].dataset.titulo || '' : '')}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cw}" cy="${ch}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>${caixas(im, k, x, y)}`)}<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`)]);
       files.push([`ppt/slides/_rels/slide${i + 1}.xml.rels`, X(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${RT}slideLayout" Target="../slideLayouts/slideLayout1.xml"/><Relationship Id="rId2" Type="${RT}image" Target="../media/image${i + 1}.jpg"/></Relationships>`)]);
       files.push([`ppt/media/image${i + 1}.jpg`, im.bytes]);
     });
     const blob = new Blob([zipBytes(files)], { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `RAR ${M().cliente || ''} ${MESES[ref()]} - ${ano()}.pptx`.replace(/\s+/g, ' ');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `RAR ${M().cliente || ''} ${MESES[ref()]} - ${ano()}${editavel ? ' (editável)' : ''}.pptx`.replace(/\s+/g, ' ');
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
     aviso(`✓ PowerPoint gerado (${imgs.length} slides)`); setTimeout(() => t.classList.remove('on'), 3500);
   }
@@ -3154,6 +3216,7 @@ DADOS:
     $('#cp-aplicar').onclick = () => { const n = aplicarResposta($('#cp-resposta').value); $('#cp-msg').textContent = n ? `✓ ${n} blocos aplicados.` : 'Não encontrei os marcadores [RESUMO], [FATURAMENTO]… na resposta.'; if (n) { jaAnimou.clear(); rerenderKeep(); fecharEMostrar(n); } };
     $('#btn-pdf').onclick = baixarPDF;
     $('#btn-ppt').onclick = () => baixarPPT().catch(err => alert('Não consegui gerar o PowerPoint: ' + err.message));
+    $('#btn-ppt-ed').onclick = () => baixarPPT(true).catch(err => alert('Não consegui gerar o PowerPoint editável: ' + err.message));
     $('#btn-opr').onclick = () => baixarOPR().catch(err => alert('Não consegui gerar o OPR: ' + err.message));
     $('#link-agente').href = AGENTE_INTRAGEN;
     // ditado do contexto (igual ao modelo padrão)
